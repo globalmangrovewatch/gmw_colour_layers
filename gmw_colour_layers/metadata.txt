@@ -4,7 +4,8 @@
 
 [general]
 name=GMW Colour Layers
-qgisMinimumVersion=3.0
+qgisMinimumVersion=4.0
+qgisMaximumVersion=4.99
 description=A plugin which colours layers 
 version=0.1
 author=Pete Bunting
