@@ -25,10 +25,7 @@ import os.path
 
 from qgis.PyQt.QtCore import QCoreApplication, QSettings, QTranslator
 from qgis.PyQt.QtGui import QAction, QIcon
-from qgis.core import QgsLayerTreeLayer, QgsLayerTreeModel, QgsProject
 
-# Initialize Qt resources from file resources.py
-from .resources import *
 # Import the code for the dialog
 from .gmw_colour_layers_dialog import GMWColourLayersDialog
 
@@ -49,7 +46,8 @@ class GMWColourLayers:
         # initialize plugin directory
         self.plugin_dir = os.path.dirname(__file__)
         # initialize locale
-        locale = QSettings().value('locale/userLocale', 'en')[0:2]
+        locale_val = QSettings().value('locale/userLocale', 'en')
+        locale = str(locale_val or 'en')[0:2]
         locale_path = os.path.join(
             self.plugin_dir,
             'i18n',
@@ -110,7 +108,7 @@ class GMWColourLayers:
 
     def initGui(self):
         """Create the menu entries and toolbar icons inside the QGIS GUI."""
-        icon_path = ':/plugins/gmw_colour_layers/icon.png'
+        icon_path = os.path.join(self.plugin_dir, 'icon.png')
         self.add_action(
             icon_path,
             text=self.tr('GMW Layer Colour'),
@@ -126,11 +124,19 @@ class GMWColourLayers:
                 self.tr('&GMW Colour Layers'),
                 action)
             self.iface.removeToolBarIcon(action)
+        self.actions.clear()
+
+        if self.dlg is not None:
+            self.dlg.close()
+            self.dlg = None
+        self.first_start = True
 
     def run(self):
         """Run method that performs all the real work"""
-        if self.first_start:
+        if self.first_start or self.dlg is None:
             self.first_start = False
             self.dlg = GMWColourLayersDialog(self.iface.mainWindow())
-            
+
         self.dlg.show()
+        self.dlg.raise_()
+        self.dlg.activateWindow()

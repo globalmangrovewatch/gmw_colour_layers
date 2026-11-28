@@ -46,26 +46,26 @@ PY_FILES = \
 	__init__.py \
 	gmw_colour_layers.py gmw_colour_layers_dialog.py
 
-UI_FILES = gmw_colour_layers_dialog_base.ui
+UI_FILES =
 
 EXTRAS = metadata.txt icon.png
 
 EXTRA_DIRS =
 
-COMPILED_RESOURCE_FILES = resources.py
+COMPILED_RESOURCE_FILES =
 
 PEP8EXCLUDE=pydev,resources.py,conf.py,third_party,ui
 
-# QGISDIR points to the location where your plugin should be installed.
-# This varies by platform, relative to your HOME directory:
+# QGISDIR points to the location where your plugin should be installed,
+# relative to your HOME directory:
 #	* Linux:
-#	  .local/share/QGIS/QGIS3/profiles/default/python/plugins/
+#	  .local/share/QGIS/QGIS3/profiles/default/python/plugins
 #	* Mac OS X:
 #	  Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins
 #	* Windows:
-#	  AppData\Roaming\QGIS\QGIS3\profiles\default\python\plugins'
+#	  AppData\Roaming\QGIS\QGIS3\profiles\default\python\plugins
 
-QGISDIR=/Users/pfb/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins
+QGISDIR=Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins
 
 #################################################
 # Normally you would not need to edit below here
@@ -75,7 +75,7 @@ HELP = help/build/html
 
 PLUGIN_UPLOAD = $(c)/plugin_upload.py
 
-RESOURCE_SRC=$(shell grep '^ *<file' resources.qrc | sed 's@</file>@@g;s/.*>//g' | tr '\n' ' ')
+RESOURCE_SRC=
 
 .PHONY: default
 default:
@@ -89,7 +89,7 @@ default:
 compile: $(COMPILED_RESOURCE_FILES)
 
 %.py : %.qrc $(RESOURCES_SRC)
-	pyrcc5 -o $*.py  $<
+	pyrcc6 -o $*.py  $<
 
 %.qm : %.ts
 	$(LRELEASE) $<
