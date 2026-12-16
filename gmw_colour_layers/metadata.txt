@@ -1,48 +1,30 @@
-# This file contains metadata for your plugin.
-
-# This file should be included when you package your plugin.# Mandatory items:
+# Plugin metadata for the QGIS plugin repository (plugins.qgis.org).
+# See https://docs.qgis.org/latest/en/docs/pyqgis_developer_cookbook/plugins/plugins.html
 
 [general]
 name=GMW Colour Layers
-qgisMinimumVersion=4.0
+qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
+# Needed for Qt6 builds of QGIS 3, which refuse plugins without it; QGIS 4 ignores it.
 supportsQt6=True
-description=A plugin which colours layers
-version=0.4.0
+description=Colour a set of layers from a JSON colour template, such as the Global Mangrove Watch (GMW) time series
+about=GMW Colour Layers gives each of a set of layers its own colour from a colour table, which makes a time series of layers, such as the Global Mangrove Watch (GMW) annual gain and loss layers, quick to style consistently. Select the layers in the dialog, optionally sort them by the year in their names, choose a colour table and run. Built-in colour tables for GMW gain and loss (1985-2025) need no file; any other colour table can be loaded from a JSON file that maps years or other layer name text to hex colours (for example {"1960": "#081d58", "1961": "#0c2060"}). Years from 1960 to 2040 are supported: a layer takes the colour of the first year from 1960 to 2040 in its name, and other keys match when the layer name contains them. Vector layers get a single fill colour with no outline and raster layers get a paletted renderer that colours the value 1. More colour tables for the GMW v4 layers are in the colour_luts folder of the plugin's repository.
+version=0.5.0
 author=Pete Bunting
 email=petebunting@mac.com
 
-about=The plugin colours a series of layers using a template - this is particularly focused on supporting the visualisation of the Global Mangrove Watch (GMW) timeseries of layers
+changelog=
+    0.5.0 - Works with both QGIS 3 (3.28 or later) and QGIS 4. Built-in GMW gain and loss colour tables (1985-2025), so no file is needed; colour tables can still be loaded from a JSON file. Colour tables and year sorting support years from 1960 to 2040, and layers are matched to a table by their year. Shift-click now selects a whole range of layers in the dialog (previously only the clicked layer was selected if the pointer moved during the click). Now licensed under the Apache License 2.0.
+    0.4.0 - Updated for QGIS 4 (Qt6). Added sorting of layers by the year in their names.
 
-tracker=https://github.com/petebunting/gmw_colour_layers/issues
-repository=https://github.com/petebunting/gmw_colour_layers
-# End of mandatory metadata
+tags=mangroves,global mangrove watch,symbology,colour,style,time series,raster,vector
 
-# Recommended items:
+homepage=https://github.com/globalmangrovewatch/gmw_colour_layers
+tracker=https://github.com/globalmangrovewatch/gmw_colour_layers/issues
+repository=https://github.com/globalmangrovewatch/gmw_colour_layers
+icon=icon.png
 
 hasProcessingProvider=no
-# Uncomment the following line and add your changelog:
-# changelog=
-
-# Tags are comma separated with spaces allowed
-tags=python,qgis4,mangrove,gmw,symbology
-
-homepage=https://github.com/petebunting/gmw_colour_layers
-category=Plugins
-icon=icon.png
-# experimental flag
 experimental=False
-
-# deprecated flag (applies to the whole plugin, not just a single version)
 deprecated=False
-
-# Since QGIS 3.8, a comma separated list of plugins to be installed
-# (or upgraded) can be specified.
-# Check the documentation for more information.
-# plugin_dependencies=
-
-Category of the plugin: Raster, Vector, Database or Web
-# category=
-
-# If the plugin can run on QGIS Server.
 server=False

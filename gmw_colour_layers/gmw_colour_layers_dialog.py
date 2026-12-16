@@ -2,6 +2,29 @@
 """
 /***************************************************************************
  GMWColourLayersDialog
+                                 A QGIS plugin
+ Colour a set of layers from a JSON colour template
+                             -------------------
+        begin                : 2026-02-09
+        copyright            : (C) 2026 by Pete Bunting
+        email                : petebunting@mac.com
+ ***************************************************************************/
+
+/***************************************************************************
+ *                                                                         *
+ *   Licensed under the Apache License, Version 2.0 (the "License");       *
+ *   you may not use this file except in compliance with the License.      *
+ *   You may obtain a copy of the License at                               *
+ *                                                                         *
+ *       http://www.apache.org/licenses/LICENSE-2.0                        *
+ *                                                                         *
+ *   Unless required by applicable law or agreed to in writing, software   *
+ *   distributed under the License is distributed on an "AS IS" BASIS,     *
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or       *
+ *   implied. See the License for the specific language governing          *
+ *   permissions and limitations under the License.                        *
+ *                                                                         *
+ ***************************************************************************/
 """
 
 from collections import defaultdict
@@ -20,19 +43,30 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from qgis.core import (
-    Qgis,
     QgsLayerTreeLayer,
     QgsLayerTreeModel,
     QgsPalettedRasterRenderer,
     QgsProject,
+    QgsRasterLayer,
     QgsSettings,
+    QgsVectorLayer,
 )
 from qgis.gui import QgsLayerTreeView
 from qgis.utils import iface
 
 
-_YEAR_RE = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
+# Years recognised in layer names and colour tables: 1960 to 2040.
+_YEAR_RE = re.compile(r"(?<!\d)(19[6-9]\d|20[0-3]\d|2040)(?!\d)")
 _LAST_LUT_SETTING_KEY = "gmw_colour_layers/last_lut_path"
+_LUT_CHOICE_SETTING_KEY = "gmw_colour_layers/lut_choice"
+
+# Built-in colour tables shipped in default_luts/: (id, label, file name).
+_DEFAULT_LUT_DIR = os.path.join(os.path.dirname(__file__), "default_luts")
+DEFAULT_LUTS = (
+    ("gmw_gain", "GMW gain (1985-2025)", "gmw_v4_1985_2025_gain_clrs_lut_v2.json"),
+    ("gmw_loss", "GMW loss (1985-2025)", "gmw_v4_1985_2025_loss_clrs_lut_v2.json"),
+)
+_LUT_FROM_FILE = "file"
 
 
 def hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
@@ -62,6 +96,64 @@ def hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
         raise ValueError(f"Invalid hex colour '{hex_str}': {err}") from err
 
 
+def extract_year(text: str):
+    """Return the first year from 1960 to 2040 in ``text``, or None."""
+    match = _YEAR_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def read_lut_file(path: str) -> dict:
+    """
+    Read a colour table: a JSON object mapping text found in layer names
+    (usually years) to hex colours.
+
+    :raises OSError: if the file cannot be read.
+    :raises ValueError: if the file is not a JSON object.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        lut = json.load(f)
+    if not isinstance(lut, dict):
+        raise ValueError(
+            "The colour table must be a JSON object mapping layer name text "
+            "(such as years) to hex colours."
+        )
+    return lut
+
+
+def parse_lut(lut: dict) -> dict:
+    """
+    Convert a colour table to ``{key: QColor}``.
+
+    :raises ValueError: if a colour is not a valid hex colour.
+    """
+    return {str(key).strip(): QColor(*hex_to_rgb(value)) for key, value in lut.items()}
+
+
+def match_colour(layer_name: str, colours: dict):
+    """
+    Find the colour table entry for a layer.
+
+    A year key (1960 to 2040) matches only the layer's own year, which is the
+    first year from 1960 to 2040 in its name (the year used for sorting). Any
+    other key matches when the layer name contains it. When several keys
+    match, the longest wins.
+
+    :return: ``(key, QColor)``, or None when no key matches.
+    """
+    layer_year = extract_year(layer_name)
+    candidates = [
+        key
+        for key in colours
+        if key
+        and key in layer_name
+        and (not _YEAR_RE.fullmatch(key) or int(key) == layer_year)
+    ]
+    if not candidates:
+        return None
+    key = max(candidates, key=len)
+    return key, colours[key]
+
+
 class GMWColourLayersDialog(QW.QDialog):
 
     def __init__(self, parent=None):
@@ -83,6 +175,11 @@ class GMWColourLayersDialog(QW.QDialog):
         self.layer_tree_view.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection
         )
+        # QgsLayerTreeView turns dragging on, but this model has no draggable
+        # layers. On a draggable view Qt 6 restarts the selection at every press,
+        # so the slightest pointer movement during a shift-click selected only
+        # the clicked layer instead of the whole range.
+        self.layer_tree_view.setDragEnabled(False)
         self.mainLayout.addWidget(self.layer_tree_view)
 
         self.guiLabelStep2 = QW.QLabel("2. Optionally Sort Layers by Year:")
@@ -98,13 +195,20 @@ class GMWColourLayersDialog(QW.QDialog):
         self.sort_gain_button.clicked.connect(self.handle_sort_gain)
         self.sort_loss_button.clicked.connect(self.handle_sort_loss)
 
-        self.guiLabelStep3 = QW.QLabel("3. Select Colours Template File:")
+        self.guiLabelStep3 = QW.QLabel("3. Select Colour Table:")
         self.mainLayout.addWidget(self.guiLabelStep3)
+
+        self.lut_combo = QW.QComboBox()
+        for lut_id, lut_label, _ in DEFAULT_LUTS:
+            self.lut_combo.addItem(lut_label, lut_id)
+        self.lut_combo.addItem("From a JSON file...", _LUT_FROM_FILE)
+        self.mainLayout.addWidget(self.lut_combo)
 
         self.file_path_edit = QW.QLineEdit()
         self.file_path_edit.setPlaceholderText("No file selected...")
         last_lut_path = QgsSettings().value(_LAST_LUT_SETTING_KEY, "")
-        if isinstance(last_lut_path, str) and last_lut_path and os.path.isfile(last_lut_path):
+        has_last_file = isinstance(last_lut_path, str) and bool(last_lut_path) and os.path.isfile(last_lut_path)
+        if has_last_file:
             self.file_path_edit.setText(last_lut_path)
 
         self.browse_button = QW.QPushButton("Browse...")
@@ -113,6 +217,14 @@ class GMWColourLayersDialog(QW.QDialog):
         file_row_layout.addWidget(self.browse_button)
         self.mainLayout.addLayout(file_row_layout)
         self.browse_button.clicked.connect(self.select_clrs_lut_file)
+
+        # Restore the last choice; before 0.5.0 a colour table file was the only option.
+        choice_idx = self.lut_combo.findData(QgsSettings().value(_LUT_CHOICE_SETTING_KEY, ""))
+        if choice_idx < 0:
+            choice_idx = self.lut_combo.findData(_LUT_FROM_FILE) if has_last_file else 0
+        self.lut_combo.setCurrentIndex(choice_idx)
+        self.lut_combo.currentIndexChanged.connect(self._update_file_row)
+        self._update_file_row()
 
         self.guiLabelStep4 = QW.QLabel("4. Run to Update Layer Colours:")
         self.mainLayout.addWidget(self.guiLabelStep4)
@@ -134,6 +246,12 @@ class GMWColourLayersDialog(QW.QDialog):
 
         self.setLayout(self.mainLayout)
 
+    def _update_file_row(self, *_args):
+        """Enable the file path and Browse button only when reading a file."""
+        from_file = self.lut_combo.currentData() == _LUT_FROM_FILE
+        self.file_path_edit.setEnabled(from_file)
+        self.browse_button.setEnabled(from_file)
+
     def select_clrs_lut_file(self):
         current_path = self.file_path_edit.text().strip()
         if current_path and os.path.exists(os.path.dirname(current_path)):
@@ -148,7 +266,7 @@ class GMWColourLayersDialog(QW.QDialog):
 
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Colours LUT File",
+            "Select Colour Table File",
             start_dir,
             "JSON (*.json)",
         )
@@ -156,11 +274,6 @@ class GMWColourLayersDialog(QW.QDialog):
         if filename:
             self.file_path_edit.setText(filename)
             QgsSettings().setValue(_LAST_LUT_SETTING_KEY, filename)
-
-    @staticmethod
-    def _extract_year(layer_name: str):
-        match = _YEAR_RE.search(layer_name)
-        return int(match.group(1)) if match else None
 
     def sort_layers(self, gain_order: bool = False):
         selected_nodes = self.layer_tree_view.selectedNodes()
@@ -187,7 +300,7 @@ class GMWColourLayersDialog(QW.QDialog):
 
             def sort_key(item):
                 orig_idx, node = item
-                year = self._extract_year(node.name())
+                year = extract_year(node.name())
                 if year is None:
                     return (1, 0, orig_idx)
                 return (0, year if gain_order else -year, orig_idx)
@@ -221,6 +334,49 @@ class GMWColourLayersDialog(QW.QDialog):
     def handle_sort_loss(self):
         self.sort_layers(gain_order=False)
 
+    def _selected_colours(self):
+        """
+        Load the chosen colour table, built in or from a file.
+
+        :return: ``{key: QColor}``, or None after telling the user what is wrong.
+        """
+        choice = self.lut_combo.currentData()
+        if choice == _LUT_FROM_FILE:
+            lut_path = self.file_path_edit.text().strip()
+            if not lut_path:
+                QMessageBox.warning(
+                    self,
+                    "No Colour Table File",
+                    "Please select a JSON colour table file, or choose a built-in colour table.",
+                )
+                return None
+            if not os.path.isfile(lut_path):
+                QMessageBox.critical(
+                    self,
+                    "File Not Found",
+                    f"Colour table file does not exist:\n{lut_path}",
+                )
+                return None
+        else:
+            lut_file = next(name for lut_id, _, name in DEFAULT_LUTS if lut_id == choice)
+            lut_path = os.path.join(_DEFAULT_LUT_DIR, lut_file)
+
+        try:
+            colours = parse_lut(read_lut_file(lut_path))
+        except (OSError, ValueError) as err:
+            QMessageBox.critical(
+                self,
+                "Invalid Colour Table",
+                f"Could not use the colour table '{lut_path}':\n{err}",
+            )
+            return None
+
+        settings = QgsSettings()
+        settings.setValue(_LUT_CHOICE_SETTING_KEY, choice)
+        if choice == _LUT_FROM_FILE:
+            settings.setValue(_LAST_LUT_SETTING_KEY, lut_path)
+        return colours
+
     def handle_run(self):
         layers = self.layer_tree_view.selectedLayers()
         if not layers:
@@ -231,74 +387,20 @@ class GMWColourLayersDialog(QW.QDialog):
             )
             return
 
-        clr_lut_path = self.file_path_edit.text().strip()
-        if not clr_lut_path:
-            QMessageBox.warning(
-                self,
-                "No Colours LUT Selected",
-                "Please select a JSON colours template file.",
-            )
+        colours = self._selected_colours()
+        if colours is None:
             return
-
-        if not os.path.isfile(clr_lut_path):
-            QMessageBox.critical(
-                self,
-                "File Not Found",
-                f"Colours LUT file does not exist:\n{clr_lut_path}",
-            )
-            return
-
-        try:
-            with open(clr_lut_path, "r", encoding="utf-8") as f:
-                clrs_lut = json.load(f)
-        except (OSError, json.JSONDecodeError) as err:
-            QMessageBox.critical(
-                self,
-                "Failed to Load Colours LUT",
-                f"Could not read JSON file '{clr_lut_path}':\n{err}",
-            )
-            return
-
-        if not isinstance(clrs_lut, dict):
-            QMessageBox.critical(
-                self,
-                "Invalid Colours LUT",
-                "The colours LUT JSON file must contain a JSON object mapping layer patterns to hex colours.",
-            )
-            return
-
-        QgsSettings().setValue(_LAST_LUT_SETTING_KEY, clr_lut_path)
-
-        parsed_lut = []
-        try:
-            for clr_ref, hex_val in clrs_lut.items():
-                clr_r, clr_g, clr_b = hex_to_rgb(hex_val)
-                parsed_lut.append((str(clr_ref), QColor(clr_r, clr_g, clr_b)))
-        except ValueError as err:
-            QMessageBox.critical(
-                self,
-                "Invalid Colour Entry",
-                str(err),
-            )
-            return
-
-        # Match longest key first to avoid shorter keys shadowing more specific ones
-        parsed_lut.sort(key=lambda item: len(item[0]), reverse=True)
 
         updated_count = 0
         for lyr in layers:
-            lyr_name = lyr.name()
-            matched_entry = next(
-                ((ref, clr) for ref, clr in parsed_lut if ref in lyr_name),
-                None,
-            )
+            matched_entry = match_colour(lyr.name(), colours)
             if matched_entry is None:
                 continue
 
             clr_ref, clr_obj = matched_entry
             updated = False
 
-            if lyr.type() == Qgis.LayerType.Vector:
+            if isinstance(lyr, QgsVectorLayer):
                 lyr_renderer = lyr.renderer()
                 if lyr_renderer is not None and hasattr(lyr_renderer, "symbol"):
                     lyr_symbol = lyr_renderer.symbol()
@@ -310,7 +412,7 @@ class GMWColourLayersDialog(QW.QDialog):
                                 lyr_symbol_layer.setStrokeStyle(Qt.PenStyle.NoPen)
                         updated = True
 
-            elif lyr.type() == Qgis.LayerType.Raster:
+            elif isinstance(lyr, QgsRasterLayer):
                 lyr_provider = lyr.dataProvider()
                 if lyr_provider is not None:
                     band = 1
@@ -336,7 +438,8 @@ class GMWColourLayersDialog(QW.QDialog):
             QMessageBox.information(
                 self,
                 "No Matching Layers",
-                "None of the selected layer names matched keys in the selected colours LUT.",
+                "None of the selected layers has a year (1960-2040) or name text "
+                "that is in the selected colour table.",
             )
         elif iface is not None and iface.messageBar() is not None:
             iface.messageBar().pushSuccess(

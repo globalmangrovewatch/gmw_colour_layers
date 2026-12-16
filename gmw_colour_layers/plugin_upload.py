@@ -1,16 +1,13 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # coding=utf-8
-"""This script uploads a plugin package to the plugin repository.
+"""This script uploads a plugin package on the server.
         Authors: A. Pasotti, V. Picavet
         git sha              : $TemplateVCSFormat
 """
-
-import sys
+import argparse
 import getpass
+import sys
 import xmlrpc.client
-from optparse import OptionParser
-
-standard_library.install_aliases()
 
 # Configuration
 PROTOCOL = 'https'
@@ -20,27 +17,27 @@ ENDPOINT = '/plugins/RPC2/'
 VERBOSE = False
 
 
-def main(parameters, arguments):
+def main(parameters, plugin_zip):
     """Main entry point.
 
     :param parameters: Command line parameters.
-    :param arguments: Command line arguments.
+    :param plugin_zip: Path to plugin zip archive.
     """
-    address = "{protocol}://{username}:{password}@{server}:{port}{endpoint}".format(
-        protocol=PROTOCOL,
-        username=parameters.username,
-        password=parameters.password,
-        server=parameters.server,
-        port=parameters.port,
-        endpoint=ENDPOINT)
+    address = "%s://%s:%s@%s:%s%s" % (
+        PROTOCOL,
+        parameters.username,
+        parameters.password,
+        parameters.server,
+        parameters.port,
+        ENDPOINT)
     print("Connecting to: %s" % hide_password(address))
 
     server = xmlrpc.client.ServerProxy(address, verbose=VERBOSE)
 
     try:
-        with open(arguments[0], 'rb') as handle:
+        with open(plugin_zip, 'rb') as archive:
             plugin_id, version_id = server.plugin.upload(
-                xmlrpc.client.Binary(handle.read()))
+                xmlrpc.client.Binary(archive.read()))
         print("Plugin ID: %s" % plugin_id)
         print("Version ID: %s" % version_id)
     except xmlrpc.client.ProtocolError as err:
@@ -56,7 +53,7 @@ def main(parameters, arguments):
 
 
 def hide_password(url, start=6):
-    """Returns the http url with password part replaced with '*'.
+    """Returns the http/https url with password part replaced with '*'.
 
     :param url: URL to upload the plugin to.
     :type url: str
@@ -66,6 +63,8 @@ def hide_password(url, start=6):
     """
     start_position = url.find(':', start) + 1
     end_position = url.find('@')
+    if start_position <= 0 or end_position < start_position:
+        return url
     return "%s%s%s" % (
         url[:start_position],
         '*' * (end_position - start_position),
@@ -73,39 +72,20 @@ def hide_password(url, start=6):
 
 
 if __name__ == "__main__":
-    parser = OptionParser(usage="%prog [options] plugin.zip")
-    parser.add_option(
-        "-w", "--password", dest="password",
-        help="Password for plugin site", metavar="******")
-    parser.add_option(
-        "-u", "--username", dest="username",
-        help="Username of plugin site", metavar="user")
-    parser.add_option(
-        "-p", "--port", dest="port",
-        help="Server port to connect to", metavar="80")
-    parser.add_option(
-        "-s", "--server", dest="server",
-        help="Specify server name", metavar="plugins.qgis.org")
-    options, args = parser.parse_args()
-    if len(args) != 1:
-        print("Please specify zip file.\n")
-        parser.print_help()
-        sys.exit(1)
-    if not options.server:
-        options.server = SERVER
-    if not options.port:
-        options.port = PORT
-    if not options.username:
-        # interactive mode
-        username = getpass.getuser()
-        print("Please enter user name [%s] :" % username, end=' ')
+    parser = argparse.ArgumentParser(description="Upload QGIS plugin zip archive.")
+    parser.add_argument("plugin_zip", help="Path to plugin zip file")
+    parser.add_argument("-w", "--password", dest="password", help="Password for plugin site")
+    parser.add_argument("-u", "--username", dest="username", help="Username of plugin site")
+    parser.add_argument("-p", "--port", dest="port", default=PORT, help="Server port to connect to")
+    parser.add_argument("-s", "--server", dest="server", default=SERVER, help="Specify server name")
+    options = parser.parse_args()
 
-        res = input()
-        if res != "":
-            options.username = res
-        else:
-            options.username = username
+    if not options.username:
+        username = getpass.getuser()
+        res = input("Please enter user name [%s] : " % username)
+        options.username = res if res else username
     if not options.password:
-        # interactive mode
         options.password = getpass.getpass()
-    main(options, args)
+    if not options.plugin_zip:
+        sys.exit(1)
+    main(options, options.plugin_zip)
